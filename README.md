@@ -73,14 +73,16 @@ python -m app.train
 | Method | Endpoint | Purpose |
 |---|---|---|
 | `POST` | `/predict` | Single prediction (optional `?threshold=`) |
-| `POST` | `/batch-predict` | Batch |
-| `POST` | `/train?n_rows=5000` | Retrain and hot-swap the serving model |
+| `POST` | `/batch-predict` | Batch (up to 100 records) |
+| `POST` | `/train?n_rows=5000` | Retrain and hot-swap the serving model (needs `X-Admin-Token`; 1,000-20,000 rows) |
 | `GET` | `/model` | Full metadata: candidates, metrics, feature stats |
 | `GET` | `/metrics` | Live serving metrics |
 | `GET` | `/drift` | Per-feature drift vs training distribution |
 | `GET` | `/predictions/recent` | Recent prediction log |
 | `GET` | `/health` | Liveness and whether a model is loaded |
 | `POST` | `/live/reset` | Clear live samples and the prediction log (dashboard demo) |
+
+The live demo is public, so `/train` is switched off unless the server has an `ADMIN_TOKEN` environment variable, and then needs that value in the `X-Admin-Token` header. Without this, any visitor could replace the model everyone sees, or ask for millions of rows and crash a 512 MB instance.
 
 ## Drift detection
 
@@ -96,7 +98,7 @@ Live samples are capped at the last 2,000 and predictions at the last 500, so me
 pytest tests/ -v
 ```
 
-Twelve tests: dataset shape and validity, seed reproducibility, validation catching missing columns and an out-of-range target, and drift detection on three cases (matching distributions producing no flag, a large shift producing one, and empty input returning an empty report rather than dividing by zero), plus cost arithmetic for the operating point, thresholds moving the right way as costs change, the threshold override on `/predict`, and drifted traffic being flagged end to end through the API.
+Twenty-two tests: dataset shape and validity, seed reproducibility, validation catching missing columns and an out-of-range target, and drift detection on three cases (matching distributions producing no flag, a large shift producing one, and empty input returning an empty report rather than dividing by zero), plus cost arithmetic for the operating point, thresholds moving the right way as costs change, the threshold override on `/predict`, and drifted traffic being flagged end to end through the API. The other ten cover the public API's limits: `/train` refusing a missing or wrong token and out-of-range `n_rows`, retraining with the token hot-swapping the model, and caps on batch size and the recent-predictions limit.
 
 ## Evaluation
 

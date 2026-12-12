@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import secrets
 import time
 import uuid
 from pathlib import Path
 
 import joblib
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
@@ -27,6 +29,11 @@ app = FastAPI(
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 STATIC_DIR = Path(__file__).parent.parent / "frontend"
+
+# The demo is public. Retraining replaces the model every visitor sees and can
+# take minutes of CPU, so it needs this token and is switched off when unset.
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
+MAX_BATCH = 100
 
 _STATE = {"model": None, "scaler": None, "metadata": None, "live_samples": [], "prediction_log": []}
 
@@ -64,7 +71,7 @@ class PredictRequest(BaseModel):
 
 
 class BatchPredictRequest(BaseModel):
-    records: list[PredictRequest]
+    records: list[PredictRequest] = Field(min_length=1, max_length=MAX_BATCH)
 
 
 def _predict_one(req: PredictRequest, threshold: float | None = None) -> dict:
@@ -130,8 +137,15 @@ def reset_live():
 
 
 @app.post("/train")
-def retrain(n_rows: int = 5000):
-    """Trigger a fresh training run and hot-swap the serving model."""
+def retrain(
+    n_rows: int = Query(5000, ge=1000, le=20000),
+    x_admin_token: str | None = Header(None),
+):
+    """Trigger a fresh training run and hot-swap the serving model. Needs the X-Admin-Token header."""
+    if not ADMIN_TOKEN:
+        raise HTTPException(403, "Retraining is disabled on this deployment. Set ADMIN_TOKEN to enable it.")
+    if not x_admin_token or not secrets.compare_digest(x_admin_token, ADMIN_TOKEN):
+        raise HTTPException(401, "Missing or wrong X-Admin-Token header")
     metadata = train_and_register(n_rows=n_rows)
     _load_current_model()
     return metadata
@@ -165,7 +179,7 @@ def drift_report():
 
 
 @app.get("/predictions/recent")
-def recent_predictions(limit: int = 20):
+def recent_predictions(limit: int = Query(20, ge=1, le=500)):
     return list(reversed(_STATE["prediction_log"][-limit:]))
 
 

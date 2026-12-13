@@ -25,6 +25,7 @@ from sklearn.metrics import (
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
+from .drift import reference_bins
 from .threshold import operating_point
 from .data import FEATURE_COLUMNS, TARGET_COLUMN, generate_dataset, validate_dataset
 
@@ -88,7 +89,12 @@ def train_and_register(n_rows: int = 5000, seed: int = 42) -> dict:
     joblib.dump({"model": best_model, "scaler": scaler, "features": FEATURE_COLUMNS}, model_path)
 
     training_stats = {
-        col: {"mean": float(np.mean(X_train[:, i])), "std": float(np.std(X_train[:, i]))}
+        col: {
+            "mean": float(np.mean(X_train[:, i])),
+            "std": float(np.std(X_train[:, i])),
+            # Binned training distribution, so /drift can compute PSI.
+            "bins": reference_bins(X_train[:, i]),
+        }
         for i, col in enumerate(FEATURE_COLUMNS)
     }
 

@@ -9,12 +9,13 @@ import uuid
 from pathlib import Path
 
 import joblib
+import numpy as np
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
-from .data import FEATURE_COLUMNS
+from .data import FEATURE_COLUMNS, generate_dataset
 from .drift import compute_drift
 from .train import REGISTRY_DIR, train_and_register
 
@@ -126,6 +127,35 @@ def predict(req: PredictRequest, threshold: float | None = Query(None, ge=0.0, l
 @app.post("/batch-predict")
 def batch_predict(req: BatchPredictRequest, threshold: float | None = Query(None, ge=0.0, le=1.0)):
     return {"predictions": [_predict_one(r, threshold) for r in req.records]}
+
+
+# Shifted ranges for the dashboard's "drifted traffic" button: newer customers
+# with much higher bills, more tickets and more late payments.
+_DRIFTED = {
+    "tenure_months": (0, 6), "monthly_charge": (170, 230), "total_charge": (200, 600),
+    "num_support_tickets": (5, 9), "avg_monthly_usage_gb": (300, 400), "late_payments_last_year": (3, 5),
+}
+
+
+@app.post("/live/simulate")
+def simulate_live(drifted: bool = False, n: int = Query(100, ge=1, le=200)):
+    """Send demo traffic through /predict's code path (used by the dashboard).
+
+    Normal traffic is drawn from the same generator the model was trained on,
+    so it should read as stable; drifted traffic should not.
+    """
+    rows = generate_dataset(n_rows=n, seed=secrets.randbelow(2**31))[FEATURE_COLUMNS].to_dict("records")
+    rng = np.random.default_rng()
+    for row in rows:
+        if drifted:
+            for col, (lo, hi) in _DRIFTED.items():
+                row[col] = float(rng.uniform(lo, hi))
+            # Counts stay whole numbers, as in the training data.
+            for col in ("num_support_tickets", "late_payments_last_year"):
+                row[col] = float(round(row[col]))
+            row["contract_type"], row["has_internet_addon"] = 0, 1
+        _predict_one(PredictRequest(**row))
+    return {"sent": n, "drifted": drifted, "live_samples": len(_STATE["live_samples"])}
 
 
 @app.post("/live/reset")

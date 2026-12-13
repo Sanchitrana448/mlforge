@@ -5,7 +5,7 @@
 Live: https://mlforge-o15e.onrender.com  
 *(free tier, so it may take ~50s to wake outside weekday daytime)*
 
-**Try it in one click:** open the live demo and press "Simulate 20 predictions", then "Simulate 20 drifted predictions" to watch the drift flag fire.
+**Try it in one click:** open the live demo and press "Simulate 100 predictions", then "Simulate 100 drifted predictions" to watch the drift flag fire. Normal traffic is drawn from the same generator the model was trained on, so it should read as stable.
 
 Customer churn prediction with the parts that usually get skipped: data validation, model comparison on a proper three-way split, a versioned model registry, a served API, and drift monitoring against the training distribution.
 
@@ -15,7 +15,7 @@ Customer churn prediction with the parts that usually get skipped: data validati
 *Model metrics, live prediction counters and the cost table behind the recommended 0.1 threshold.*
 
 ![MLForge feature drift bars with the drifted features flagged](docs/drift.png)
-*After "Simulate 20 drifted predictions": `monthly_charge`, `num_support_tickets` and `late_payments_last_year` are flagged as drifted.*
+*After "Simulate drifted predictions" (screenshot from before PSI was added): `monthly_charge`, `num_support_tickets` and `late_payments_last_year` are flagged as drifted.*
 
 ## About the numbers
 
@@ -80,15 +80,28 @@ python -m app.train
 | `GET` | `/drift` | Per-feature drift vs training distribution |
 | `GET` | `/predictions/recent` | Recent prediction log |
 | `GET` | `/health` | Liveness and whether a model is loaded |
+| `POST` | `/live/simulate?n=100&drifted=false` | Send 1-200 demo requests, in-distribution or drifted (dashboard demo) |
 | `POST` | `/live/reset` | Clear live samples and the prediction log (dashboard demo) |
 
 The live demo is public, so `/train` is switched off unless the server has an `ADMIN_TOKEN` environment variable, and then needs that value in the `X-Admin-Token` header. Without this, any visitor could replace the model everyone sees, or ask for millions of rows and crash a 512 MB instance.
 
 ## Drift detection
 
-`/drift` compares the running mean of each incoming feature against its training mean, expressed in training standard deviations, and flags anything past 2.5. It's a cheap stand-in for PSI: no extra dependency, easy to test, and it catches the failure it's meant to catch, which is a feature distribution walking away from what the model was fit on.
+`/drift` runs two checks per feature, and either one flags it:
 
-It won't catch a shape change that preserves the mean. A bimodal split around the original mean reads as perfectly stable. Real PSI over binned distributions is the upgrade.
+- **Mean shift**: how far the live mean has moved, in training standard deviations, flagged past 2.5. Easy to read, but it only sees the centre.
+- **PSI** (population stability index): the training values are binned at training time (quintiles for continuous features, one bin per value for discrete ones) and stored with the model; live traffic is compared bin by bin, flagged above 0.25. It sees changes in shape, not just in the mean.
+
+The mean check alone missed every case where the distribution changed shape but kept its centre. From `eval/run_eval.py`, over 200 seeded batches of 100 requests:
+
+| Change in monthly_charge | Mean check | PSI |
+|---|---|---|
+| Splits into two groups, same mean | 0% | 100% |
+| Spread doubles, same mean | 0% | 81% |
+| Mean +1 sd | 0% | 100% |
+| Mean +3 sd | 100% | 100% |
+
+PSI is biased upwards on small samples, so it is only computed from 100 live requests, and uses 5 bins rather than 10: in simulation, 10 bins on 100 unchanged requests raised a false alarm about 4% of the time. With these settings, unchanged traffic flagged a feature in 2 of 200 batches.
 
 Live samples are capped at the last 2,000 and predictions at the last 500, so memory stays bounded.
 
@@ -98,7 +111,7 @@ Live samples are capped at the last 2,000 and predictions at the last 500, so me
 pytest tests/ -v
 ```
 
-Twenty-two tests: dataset shape and validity, seed reproducibility, validation catching missing columns and an out-of-range target, and drift detection on three cases (matching distributions producing no flag, a large shift producing one, and empty input returning an empty report rather than dividing by zero), plus cost arithmetic for the operating point, thresholds moving the right way as costs change, the threshold override on `/predict`, and drifted traffic being flagged end to end through the API. The other ten cover the public API's limits: `/train` refusing a missing or wrong token and out-of-range `n_rows`, retraining with the token hot-swapping the model, and caps on batch size and the recent-predictions limit.
+Thirty tests: dataset shape and validity, seed reproducibility, validation catching missing columns and an out-of-range target, and drift detection on three cases (matching distributions producing no flag, a large shift producing one, and empty input returning an empty report rather than dividing by zero), plus cost arithmetic for the operating point, thresholds moving the right way as costs change, the threshold override on `/predict`, and drifted traffic being flagged end to end through the API. The other ten cover the public API's limits: `/train` refusing a missing or wrong token and out-of-range `n_rows`, retraining with the token hot-swapping the model, and caps on batch size and the recent-predictions limit. Eight more cover PSI: bins for discrete and continuous features, in-distribution traffic not being flagged, a split around the same mean caught by PSI but not the mean check, PSI waiting for enough samples, unseen discrete values counting, older models without bins still getting the mean check, and the dashboard's simulated normal and drifted traffic reading the right way through the API.
 
 ## Evaluation
 
@@ -106,7 +119,7 @@ Twenty-two tests: dataset shape and validity, seed reproducibility, validation c
 python eval/run_eval.py
 ```
 
-Retrains with seed 42 and writes [RESULTS.md](RESULTS.md): the three-model comparison, held-out test metrics and the operating-point table. CI runs it on every push. The dashboard also has a "Simulate 20 drifted predictions" button so the drift detector can be seen firing.
+Retrains with seed 42 and writes [RESULTS.md](RESULTS.md): the three-model comparison, held-out test metrics and the operating-point table. CI runs it on every push. It also writes the drift detection table above. The dashboard has a "Simulate 100 drifted predictions" button so the drift detector can be seen firing.
 
 ## Limitations
 

@@ -26,8 +26,8 @@
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <span class="mr-1 text-sm text-slate-400">Send test traffic</span>
-      <button onclick="simulate()" id="simBtn" class="min-h-11 rounded-md bg-gradient-to-b from-[#6ADAFF] to-cyan px-4 font-semibold text-[#06202C] shadow-[0_0_24px_-4px_rgba(60,200,245,.7)] transition hover:-translate-y-0.5 disabled:opacity-60">Simulate 20 predictions</button>
-      <button onclick="simulate(true)" id="simDriftBtn" class="min-h-11 rounded-md border border-hot px-4 font-semibold text-hot transition hover:bg-hot/10 disabled:opacity-60">Simulate 20 drifted predictions</button>
+      <button onclick="simulate()" id="simBtn" class="min-h-11 rounded-md bg-gradient-to-b from-[#6ADAFF] to-cyan px-4 font-semibold text-[#06202C] shadow-[0_0_24px_-4px_rgba(60,200,245,.7)] transition hover:-translate-y-0.5 disabled:opacity-60">Simulate 100 predictions</button>
+      <button onclick="simulate(true)" id="simDriftBtn" class="min-h-11 rounded-md border border-hot px-4 font-semibold text-hot transition hover:bg-hot/10 disabled:opacity-60">Simulate 100 drifted predictions</button>
       <button onclick="resetLive()" class="min-h-11 rounded-md px-3 font-semibold text-slate-400 transition hover:text-white">Reset live data</button>
     </div>
   </div>
@@ -55,7 +55,7 @@
 
   <section class="mt-6 rounded-lg bg-panel p-6 ring-1 ring-line sm:p-8">
     <h2 class="text-2xl font-bold">Feature drift</h2>
-    <p class="mt-1 text-slate-400">How far live traffic has moved from the training data, in standard deviations.</p>
+    <p class="mt-1 text-slate-400">How far live traffic has moved from the training data: the mean shift in standard deviations, and PSI, which also catches changes in shape (from 100 live requests).</p>
     <div id="drift" class="mt-6"></div>
   </section>
 
@@ -126,9 +126,9 @@ async function refresh(){
     return `<div class="grid items-center gap-1 md:grid-cols-[210px_1fr_130px] md:gap-5">
       <div class="font-semibold">${esc(f.feature)}<small class="block font-normal tabular-nums text-slate-400">${f.training_mean} to ${f.live_mean}</small></div>
       <div class="relative h-4 rounded bg-[#1B2535]" title="z-shift ${f.z_shift}"><i class="absolute inset-y-0 left-0 rounded ${bar}" style="width:${w}%"></i><b class="absolute -inset-y-1 w-0.5 bg-amber-300" style="left:${100*2.5/maxZ}%"></b></div>
-      <div class="font-bold md:text-right ${f.drifted?'text-hot':'text-emerald-400'}">${f.drifted?'⚠ DRIFT':'✓ stable'} <span class="font-medium text-slate-400">${f.z_shift}</span></div></div>`;
-  }).join('') + `</div><p class="mt-5 flex items-center gap-2 text-sm text-slate-400"><i class="size-2.5 rounded-sm bg-amber-300"></i>Alert line at 2.5 standard deviations from the training mean.</p>`
-    : '<div class="rounded-lg border border-dashed border-line p-5 text-slate-400">No live traffic yet. Use “Simulate 20 predictions” above to send some.</div>';
+      <div class="font-bold md:text-right ${f.drifted?'text-hot':'text-emerald-400'}">${f.drifted?'⚠ DRIFT':'✓ stable'} <span class="font-medium text-slate-400">${f.z_shift} sd${f.psi!=null?'<br>PSI '+f.psi:''}</span></div></div>`;
+  }).join('') + `</div><p class="mt-5 flex items-center gap-2 text-sm text-slate-400"><i class="size-2.5 rounded-sm bg-amber-300"></i>Alert line at 2.5 standard deviations from the training mean. A feature is also flagged when its PSI is above 0.25.</p>`
+    : '<div class="rounded-lg border border-dashed border-line p-5 text-slate-400">No live traffic yet. Use “Simulate 100 predictions” above to send some.</div>';
 
   document.getElementById('preds').innerHTML = recent.length ? recent.map(p=>`
     <div class="grid grid-cols-[110px_1fr_64px] items-center gap-4 border-b border-line/70 py-2.5 tabular-nums">
@@ -191,18 +191,8 @@ async function resetLive(){ await fetch('/live/reset', {method:'POST'}); lastKpi
 async function simulate(drifted){
   const btns = [document.getElementById('simBtn'), document.getElementById('simDriftBtn')]; btns.forEach(b=>b.disabled=true);
   try{
-    for(let i=0;i<20;i++){
-      const req = drifted ? {
-        tenure_months: Math.random()*6, monthly_charge: 170+Math.random()*60, total_charge: 200+Math.random()*400,
-        num_support_tickets: 5+Math.floor(Math.random()*5), contract_type: 0, has_internet_addon: 1,
-        avg_monthly_usage_gb: 300+Math.random()*100, late_payments_last_year: 3+Math.floor(Math.random()*3),
-      } : {
-        tenure_months: Math.random()*72, monthly_charge: 40+Math.random()*140, total_charge: 500+Math.random()*4000,
-        num_support_tickets: Math.floor(Math.random()*5), contract_type: Math.floor(Math.random()*3),
-        has_internet_addon: Math.random()>0.3?1:0, avg_monthly_usage_gb: Math.random()*350, late_payments_last_year: Math.floor(Math.random()*3),
-      };
-      await fetch('/predict', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(req)});
-    }
+    // Normal traffic comes from the same generator the model was trained on.
+    await fetch('/live/simulate?n=100&drifted='+(drifted?'true':'false'), {method:'POST'});
   } finally { btns.forEach(b=>b.disabled=false); }
   refresh();
 }

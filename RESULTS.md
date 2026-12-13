@@ -33,3 +33,17 @@ At the recommended threshold, recall rises from 0.3039 to 0.895 and total cost f
 - The recommended threshold flags 524 of the 750 test customers. At a 10:1 cost ratio the cheapest policy is to contact most of the base. That is what the assumptions imply, not necessarily what a business would accept.
 - The cost model assumes every retention offer works. Real offers save only some customers, which pushes the best threshold up.
 - The data is synthetic with a known generating process, so absolute scores say little about production data.
+
+## Drift detection
+
+How often each check flags `monthly_charge`, over 200 seeded batches of 100 live requests. Mean check: shift above 2.5 training sd. PSI: above 0.25, 5 quantile bins, computed from 100 requests.
+
+| Change in monthly_charge | Mean check | PSI |
+|---|---|---|
+| No change | 0% | 0% |
+| Splits into two groups, same mean (70 +/- 45) | 0% | 100% |
+| Spread doubles, same mean (sd 25 to 50) | 0% | 81% |
+| Mean +1 sd (70 to 95) | 0% | 100% |
+| Mean +3 sd (70 to 145) | 100% | 100% |
+
+On unchanged traffic, 2 of 200 batches flagged any of the 8 features. PSI is biased upwards on small samples, which is why it waits for 100 requests and uses 5 bins: with 10 bins, unchanged traffic of 100 requests raised a false alarm about 4% of the time.

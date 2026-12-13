@@ -49,7 +49,7 @@ def main() -> None:
     out += [
         "", f"At the recommended threshold, recall rises from {d['recall']} to {r['recall']} and total cost falls "
         f"{saving:.0%} (£{d['total_cost']:,.0f} to £{r['total_cost']:,.0f}) on the test set.", "",
-        "## Reading these numbers honestly", "",
+        "## Caveats", "",
         f"- The recommended threshold flags {r['flagged']} of the {sum(map(sum, t['confusion_matrix']))} test customers. At a 10:1 cost ratio "
         "the cheapest policy is to contact most of the base. That is what the assumptions imply, not necessarily "
         "what a business would accept.",

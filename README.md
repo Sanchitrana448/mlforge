@@ -7,7 +7,7 @@ Live: https://mlforge-o15e.onrender.com
 
 **Try it in one click:** open the live demo and press "Simulate 100 predictions", then "Simulate 100 drifted predictions" to watch the drift flag fire. Normal traffic is drawn from the same generator the model was trained on, so it should read as stable.
 
-Customer churn prediction with the parts that usually get skipped: data validation, model comparison on a proper three-way split, a versioned model registry, a served API, and drift monitoring against the training distribution.
+A customer churn pipeline that includes the steps demos often leave out: data validation, model comparison on a three-way split, a versioned model registry, a served API, and drift monitoring against the training data.
 
 ## Screenshots
 
@@ -17,7 +17,7 @@ Customer churn prediction with the parts that usually get skipped: data validati
 ![MLForge feature drift bars with the drifted features flagged](docs/drift.png)
 *After "Simulate drifted predictions" (screenshot from before PSI was added): `monthly_charge`, `num_support_tickets` and `late_payments_last_year` are flagged as drifted.*
 
-## About the numbers
+## Results
 
 Latest run, 5,000 rows, seed 42, churn base rate 24.1%:
 
@@ -26,13 +26,13 @@ Latest run, 5,000 rows, seed 42, churn base rate 24.1%:
 | validation | 0.799 | 0.653 | 0.354 | 0.459 | 0.806 |
 | held-out test | 0.771 | 0.545 | 0.304 | 0.390 | 0.764 |
 
-The ROC-AUC looks fine. The recall does not, and that's the number that matters here.
+The ROC-AUC looks fine, but the recall is low, and recall is the number that matters here.
 
-At the default 0.5 threshold the model catches about 30% of customers who actually churn. For a retention use case that's close to useless: you'd miss two thirds of the people you were trying to save. The accuracy figure of 0.771 is also doing less work than it appears, since predicting "nobody churns" scores 0.759 on a 24% base rate.
+At the default 0.5 threshold the model catches about 30% of the customers who actually churn. For retention that is close to useless, because you would miss two thirds of the people you wanted to keep. The accuracy of 0.771 also says less than it seems to: predicting "nobody churns" scores 0.759 on a 24% base rate.
 
-The fix isn't a better model, it's a better threshold. Churn is asymmetric: a retention offer costs maybe £20, a lost customer costs the remaining lifetime value. That ratio should set the operating point, not 0.5. Lowering the threshold trades precision for recall, and with AUC at 0.806 there's real signal available to trade against. The served default is still 0.5, and I wrote the gap down here rather than quietly tuning it, because the gap between "good AUC" and "useful model" is the interesting part.
+A better model would not fix this. A better threshold does. A retention offer costs maybe £20, while a lost customer costs the rest of their lifetime value, and that ratio should set the operating point instead of 0.5. Lowering the threshold trades precision for recall, and with a validation AUC of 0.806 there is enough signal to trade on. The served default is still 0.5. I left it that way and wrote the gap down here instead of quietly tuning it.
 
-The fix is now measured. Under an assumed £20 offer and £200 lost customer, a threshold chosen on the validation set (0.1) lifts test recall from 0.30 to 0.90 and cuts total cost by about 48%, at the price of flagging 70% of customers. The full table, and why that last number is a warning rather than a win, is in [RESULTS.md](RESULTS.md). Pass `?threshold=0.1` to `/predict` to use it; `GET /model` returns the `operating_point` block.
+I then measured the fix. Assuming a £20 offer and a £200 lost customer, a threshold chosen on the validation set (0.1) raises test recall from 0.30 to 0.90 and cuts total cost by about 48%, at the price of flagging 70% of customers. The full table, and why that last number is a warning and not a win, is in [RESULTS.md](RESULTS.md). Pass `?threshold=0.1` to `/predict` to use it. `GET /model` returns the `operating_point` block.
 
 ## Structure
 
@@ -47,13 +47,13 @@ data generation + validation
   -> drift check against training feature stats
 ```
 
-Model selection happens on validation and final numbers come from a test set the selection never touched. Selecting and reporting on the same holdout is the standard way to end up with an optimistic number that doesn't survive contact with production.
+The model is chosen on the validation set, and the final numbers come from a test set that played no part in the choice. Choosing and reporting on the same data gives an optimistic number.
 
 ## Data
 
-The dataset is synthetic, generated in `app/data.py` from a seeded logistic model over tenure, contract type, monthly charge, support tickets, late payments and usage. Real churn data that's redistributable is hard to come by, and a documented generator means the feature-to-label relationship is known, so model behaviour can be checked against ground truth rather than guessed at.
+The dataset is synthetic, generated in `app/data.py` from a seeded logistic model over tenure, contract type, monthly charge, support tickets, late payments and usage. Real churn data that can be redistributed is hard to find. With a generator, the relationship between features and label is known, so the model's behaviour can be checked against it.
 
-The tradeoff is honest: no synthetic dataset has the messiness of real data. The pipeline is the artifact here, not the model's absolute score.
+The downside is that synthetic data is cleaner than real data. The pipeline is the point of this project, not the model's absolute score.
 
 ## Running it
 
@@ -89,8 +89,8 @@ The live demo is public, so `/train` is switched off unless the server has an `A
 
 `/drift` runs two checks per feature, and either one flags it:
 
-- **Mean shift**: how far the live mean has moved, in training standard deviations, flagged past 2.5. Easy to read, but it only sees the centre.
-- **PSI** (population stability index): the training values are binned at training time (quintiles for continuous features, one bin per value for discrete ones) and stored with the model; live traffic is compared bin by bin, flagged above 0.25. It sees changes in shape, not just in the mean.
+- **Mean shift**: how far the live mean has moved, in training standard deviations, flagged past 2.5. It is easy to read, but it only sees the centre.
+- **PSI** (population stability index): the training values are binned at training time (quintiles for continuous features, one bin per value for discrete ones) and stored with the model; live traffic is compared bin by bin, flagged above 0.25. It sees changes in shape as well as in the mean.
 
 The mean check alone missed every case where the distribution changed shape but kept its centre. From `eval/run_eval.py`, over 200 seeded batches of 100 requests:
 
@@ -111,7 +111,14 @@ Live samples are capped at the last 2,000 and predictions at the last 500, so me
 pytest tests/ -v
 ```
 
-Thirty tests: dataset shape and validity, seed reproducibility, validation catching missing columns and an out-of-range target, and drift detection on three cases (matching distributions producing no flag, a large shift producing one, and empty input returning an empty report rather than dividing by zero), plus cost arithmetic for the operating point, thresholds moving the right way as costs change, the threshold override on `/predict`, and drifted traffic being flagged end to end through the API. The other ten cover the public API's limits: `/train` refusing a missing or wrong token and out-of-range `n_rows`, retraining with the token hot-swapping the model, and caps on batch size and the recent-predictions limit. Eight more cover PSI: bins for discrete and continuous features, in-distribution traffic not being flagged, a split around the same mean caught by PSI but not the mean check, PSI waiting for enough samples, unseen discrete values counting, older models without bins still getting the mean check, and the dashboard's simulated normal and drifted traffic reading the right way through the API.
+There are 30 tests:
+
+- Data: dataset shape and validity, seed reproducibility, and validation catching missing columns and an out-of-range target.
+- Drift: matching distributions not flagged, a large shift flagged, and empty input returning an empty report instead of dividing by zero.
+- Operating point: the cost arithmetic, thresholds moving the right way as costs change, and the threshold override on `/predict`.
+- End to end: drifted traffic being flagged through the API.
+- API limits (10 tests): `/train` refusing a missing or wrong token and an out-of-range `n_rows`, retraining with the token hot-swapping the model, and caps on batch size and the recent-predictions limit.
+- PSI (8 tests): bins for discrete and continuous features, in-distribution traffic not flagged, a split around the same mean caught by PSI but not the mean check, PSI waiting for enough samples, unseen discrete values counting, older models without bins still getting the mean check, and the dashboard's simulated normal and drifted traffic reading the right way through the API.
 
 ## Evaluation
 
@@ -119,12 +126,12 @@ Thirty tests: dataset shape and validity, seed reproducibility, validation catch
 python eval/run_eval.py
 ```
 
-Retrains with seed 42 and writes [RESULTS.md](RESULTS.md): the three-model comparison, held-out test metrics and the operating-point table. CI runs it on every push. It also writes the drift detection table above. The dashboard has a "Simulate 100 drifted predictions" button so the drift detector can be seen firing.
+Retrains with seed 42 and writes [RESULTS.md](RESULTS.md): the three-model comparison, held-out test metrics, the operating-point table and the drift detection table above. CI runs it on every push. The dashboard's "Simulate 100 drifted predictions" button lets you watch the drift check fire.
 
 ## Limitations
 
 - No experiment tracking. MLflow or W&B would replace the hand-rolled metadata JSON.
-- Retraining is synchronous and blocks the request. Fine at this scale, wrong at any real one.
+- Retraining is synchronous and blocks the request. That is fine at this scale but wouldn't be at a larger one.
 - The registry is the local filesystem, so on an ephemeral host it resets and retrains on boot.
 - The served default threshold is still 0.5. The recommended one is computed and exposed, not applied. The cost model assumes every offer works.
 - Hyperparameters are fixed. No search.

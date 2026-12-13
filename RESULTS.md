@@ -28,7 +28,7 @@ Assumed costs: retention offer £20 per flagged customer, £200 per missed churn
 
 At the recommended threshold, recall rises from 0.3039 to 0.895 and total cost falls 48% (£27,220 to £14,280) on the test set.
 
-## Reading these numbers honestly
+## Caveats
 
 - The recommended threshold flags 524 of the 750 test customers. At a 10:1 cost ratio the cheapest policy is to contact most of the base. That is what the assumptions imply, not necessarily what a business would accept.
 - The cost model assumes every retention offer works. Real offers save only some customers, which pushes the best threshold up.
